@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E-Commerce Session Prioritizer</title>
+<meta name="description" content="Choose which shopping sessions to include in a controlled promotional test, using out-of-fold Random Forest scores.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Archivo+Narrow:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a newspaper graphics desk briefing a marketing manager; the finding first, then what to do.
+   IDEA: a campaign targeting sheet: one cut line drawn across a ranked list of sessions.
+   PICTURE: score distribution of 9,864 sessions with the movable cut line; buyers stacked in gold.
+   COLOUR and TYPE: Purdue brand from the poster: black, old gold, white. Archivo / Archivo Narrow.
+   LAYOUT: control + KPIs beside the chart, recommendation band, ranked table, model evidence, limitations. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111111);--ink:light-dark(#141414,#f2efe8);--mute:light-dark(#5b5853,#b3ada2);
+--line:light-dark(#e3ded3,#33302b);--panel:light-dark(#f7f4ed,#1b1a18);
+--gold:light-dark(#8e6f3e,#cfb991);--gold2:light-dark(#cfb991,#8e6f3e);--goldbar:#b1904f;
+--grey:light-dark(#b9b4aa,#5d5951);--ok:light-dark(#2f6b3a,#8cc79a);--warn:light-dark(#9a3b12,#f2a07b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Archivo Narrow",Archivo,system-ui,sans-serif;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.4vw,48px)}h2{font-size:clamp(24px,2.6vw,32px)}h3{font-size:18px}
+p{margin:0 0 .7em;max-width:70ch}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.top{background:#111;color:#f2efe8;border-bottom:6px solid var(--goldbar)}
+.top .kick{color:#cfb991;font-weight:600;font-size:14px;margin-bottom:10px}
+.top p{color:#d8d3c8;font-size:17px;margin-top:12px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:#b3ada2;margin-top:14px}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,40px);align-items:start}
+.ctl{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+.ctl label{font-weight:600;display:block}
+.tv{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:4px 0 6px}
+.tv output{font:700 clamp(44px,6vw,60px)/1 "Archivo Narrow",Archivo,sans-serif;color:var(--gold);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:44px;accent-color:var(--goldbar);margin:0}
+.scale{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.ctl label small{font-weight:500;color:var(--mute);font-size:14px}
+.pill{display:inline-block;font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;background:var(--gold2);color:#111;white-space:nowrap}
+.pill[hidden]{display:none}
+.oneline{font-size:14px;font-weight:600;margin:0 0 2px;max-width:none}
+.explain{margin-top:18px;border-left:4px solid var(--goldbar);background:var(--panel);border-radius:0 8px 8px 0;padding:12px 14px;font-size:15px;line-height:1.5}
+.explain p{margin:0}.explain p+p{margin-top:10px}
+.explain strong{display:block;font-size:15px}
+.sp{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px 14px;font-size:15px;margin:14px 0 16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+button,.num{font:inherit;font-size:15px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px;cursor:pointer}
+.num{width:96px;font-size:16px;padding:0 10px}
+button:hover{border-color:var(--gold)}button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.pri{background:var(--goldbar);border-color:var(--goldbar);color:#111;font-weight:600}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
+.k{border-top:2px solid var(--ink);padding-top:8px}
+.k b{display:block;font:700 clamp(28px,3.4vw,38px)/1.05 "Archivo Narrow",Archivo,sans-serif;font-variant-numeric:tabular-nums}
+.k>span{font-size:13px;color:var(--mute);display:block}
+.k.lead b{color:var(--gold)}
+.fig{position:relative;min-height:360px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mute);margin-top:8px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px}
+.rec{background:var(--panel);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.rec .grid{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.rec ol{margin:0;padding-left:1.2em}.rec li{margin-bottom:.5em}
+.note{border-left:4px solid var(--warn);padding:10px 14px;background:var(--bg);font-size:15px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--gold2);color:#111;margin-bottom:10px}
+.tbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:14px 0}
+.tbar .row{margin:0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right}
+.bar{display:inline-block;height:8px;background:var(--goldbar);border-radius:2px;vertical-align:middle;margin-left:8px}
+.empty{padding:28px;text-align:center;color:var(--mute);border:1px dashed var(--line);border-radius:10px}
+.cmp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,40px)}
+.hb{margin:14px 0}.hb .lab{display:flex;justify-content:space-between;font-weight:600}
+.hb .trk{height:28px;background:var(--panel);border-radius:4px;margin-top:4px}
+.hb .fill{height:100%;border-radius:4px}
+.big3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:8px 0 16px}
+.lim{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px 28px}
+.lim h3{margin-bottom:6px}.lim p{font-size:15px}
+footer{font-size:13px;color:var(--mute)}
+.ok{color:var(--ok);font-weight:600}.bad{color:var(--warn);font-weight:600}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+@media(max-width:900px){.grid,.rec .grid,.cmp{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.kpis{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.big3{grid-template-columns:minmax(0,1fr)}table{font-size:13px}th,td{padding:7px 6px}.hide-s{display:none}}
+</style>
+</head>
+<body>
+<header class="band top">
+ <div class="wrap">
+  <div class="kick">QM 47400 Predictive Analytics · Purdue University</div>
+  <h1>E-Commerce Session Prioritizer</h1>
+  <p>Pick a minimum model score to choose which shopping sessions enter a <strong>controlled promotional test</strong>. The score ranks purchase intent; it is not a chance of buying, and only the test can show whether an offer adds purchases.</p>
+  <div class="meta"><span id="m-n">9,864 sessions scored</span><span>Random Forest, out-of-fold scores from 5-fold CV</span><span>Locked holdout (2,466 sessions) not used</span></div>
+ </div>
+</header>
+
+<main>
+<section class="band" aria-labelledby="h-sel">
+ <div class="wrap grid">
+  <div>
+   <h2 id="h-sel" class="sr">Select sessions</h2>
+   <div class="ctl">
+    <label for="thr">Minimum Random Forest score <small>(a ranking cut-off)</small></label>
+    <div class="tv"><output id="tout" for="thr">0.50</output><span style="color:var(--mute)">and above qualifies</span><span class="pill" id="startpill">Starting point</span></div>
+    <p class="oneline" id="ex-line">Ranking cut-off: not a 50% chance of buying, and not an optimal setting.</p>
+    <input id="thr" type="range" min="0" max="1" step="0.01" value="0.50" aria-describedby="ex-line thr-help">
+    <div class="scale"><span>0.00 · everyone</span><span>1.00 · no one</span></div>
+    <div class="row">
+     <input id="tnum" class="num" type="number" min="0" max="1" step="0.01" value="0.50" aria-label="Threshold value">
+     <button data-p="0.30">0.30</button><button data-p="0.40">0.40</button><button data-p="0.50" aria-pressed="true">0.50 start</button><button data-p="0.60">0.60</button>
+    </div>
+   </div>
+   <div class="kpis" aria-live="polite">
+    <div class="k lead"><b id="k-q">911</b><span>sessions qualify</span></div>
+    <div class="k"><b id="k-p">9.24%</b><span>of <span id="k-n">9,864</span> scored sessions</span></div>
+    <div class="k"><b id="k-b">403</b><span id="k-bs">historical buyers in this group</span></div>
+    <div class="k"><b id="k-r">26.4%</b><span>of all <span id="k-tb">1,526</span> buyers captured</span></div>
+   </div>
+   <div class="explain" id="thr-help">
+    <p><strong id="ex-h">0.50 is not a 50% chance of buying.</strong>The score ranks sessions from most to least buyer-like; it is not a calibrated probability. <span id="ex-ev">Sessions scoring 0.45 to 0.55 actually purchased <b>35.0%</b> of the time (242 of 692).</span></p>
+    <p><strong>0.50 is a starting point, not the best setting.</strong>It is where we chose to start; the model does not pick an optimal cut-off. Move the slider until the qualifying count fits your offer budget and still leaves room for a no-offer control group. Higher means fewer, stronger-intent sessions; lower means a larger test.</p>
+   </div>
+  </div>
+  <figure style="margin:0">
+   <figcaption><h3>Where the cut line falls</h3><span style="font-size:14px;color:var(--mute)">Sessions by Random Forest score (0.05 bins). Gold = session ended in a purchase.</span></figcaption>
+   <div class="fig" id="hist-wrap"><svg id="hist" role="img" aria-label="Histogram of session scores with the selected threshold"></svg></div>
+   <div class="legend"><span><i class="sw" style="background:var(--goldbar)"></i>Purchased</span><span><i class="sw" style="background:var(--grey)"></i>No purchase</span><span><i class="sw" style="background:var(--ink)"></i>Selected threshold</span><span>Highest score in data: <strong id="maxs">0.847</strong></span></div>
+  </figure>
+ </div>
+</section>
+
+<section class="band rec" aria-labelledby="h-rec">
+ <div class="wrap grid">
+  <div>
+   <span class="tag" id="rec-tag">Recommendation</span>
+   <h2 id="h-rec">Prioritize 911 sessions for testing</h2>
+   <div id="rec-body"></div>
+  </div>
+  <div>
+   <div class="note"><strong>Purchase intent is not promotion response.</strong> A high score means a session looks like past buyers. Many of these shoppers may buy without any offer, so a discount could cost money without adding purchases. The model cannot show incremental sales, revenue growth or causal effects.</div>
+   <p style="font-size:15px;margin-top:14px">Scores are rankings, not calibrated probabilities: the model was trained with balanced class weights, so the average score (<span id="avgs">0.239</span>) runs above the actual purchase rate (<span id="base">15.5%</span>).</p>
+  </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="h-tab">
+ <div class="wrap">
+  <h2 id="h-tab">Ranked sessions</h2>
+  <p style="color:var(--mute)">Highest score first; ties broken by session ID. Session IDs are row numbers in the exported development file.</p>
+  <div class="tbar">
+   <div class="row"><input id="find" class="num" style="width:170px" type="search" inputmode="numeric" placeholder="Find session ID" aria-label="Find session ID"><span id="findres" style="font-size:14px;color:var(--mute)"></span></div>
+   <div class="row"><button class="pri" id="dl">Download qualifying CSV</button><button id="cp">Copy CSV</button></div>
+  </div>
+  <div id="tabwrap"></div>
+  <div class="tbar"><span id="pginfo" style="font-size:14px;color:var(--mute)"></span><div class="row"><button id="prev">Previous</button><button id="next">Next</button></div></div>
+ </div>
+</section>
+
+<section class="band" style="background:var(--panel)" aria-labelledby="h-cmp">
+ <div class="wrap">
+  <h2 id="h-cmp">Random Forest ranks buyers better than the baseline</h2>
+  <p style="color:var(--mute)">Mean five-fold cross-validated Average Precision on the 9,864 development sessions, as reported on the final poster.</p>
+  <div class="cmp">
+   <div>
+    <div class="big3">
+     <div class="k lead"><b>0.384</b><span>Random Forest AP · descriptive 95% interval 0.3574–0.4106 (mean ± t·SD/√5)</span></div>
+     <div class="k"><b>+0.039</b><span>absolute AP improvement</span></div>
+     <div class="k"><b>+11.3%</b><span>relative improvement over 0.345</span></div>
+    </div>
+    <div class="hb"><div class="lab"><span>Random targeting (purchase rate)</span><span id="ap-base">0.155</span></div><div class="trk"><div class="fill" id="f-base" style="width:31%;background:var(--line)"></div></div></div>
+    <div class="hb"><div class="lab"><span>Logistic Regression</span><span>0.345</span></div><div class="trk"><div class="fill" style="width:69%;background:var(--grey)"></div></div></div>
+    <div class="hb"><div class="lab"><span>Tuned Random Forest</span><span>0.384</span></div><div class="trk"><div class="fill" style="width:76.8%;background:var(--goldbar)"></div></div></div>
+    <p style="font-size:13px;color:var(--mute)">Bar scale 0 to 0.5.</p>
+    <p style="font-size:15px"><strong>What AP means here:</strong> if the team works down the ranked list, AP summarises how often the sessions near the top really did end in a purchase, scored from 0 to 1. Picking sessions at random would score about the purchase rate (0.155). Neither model is close to 1, so many top-ranked sessions still do not buy.</p>
+   </div>
+   <div>
+    <h3>Fold by fold (recomputed in this page from the exported scores)</h3>
+    <div class="scroll"><table id="folds"><thead><tr><th>Fold</th><th class="n">Sessions</th><th class="n">Logistic AP</th><th class="n">Random Forest AP</th><th class="n">Difference</th></tr></thead><tbody></tbody></table></div>
+    <p id="foldchk" style="font-size:14px;margin-top:10px"></p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="h-lim">
+ <div class="wrap">
+  <h2 id="h-lim" style="margin-bottom:18px">Evidence and limitations</h2>
+  <div class="lim">
+   <div><h3>Calibration</h3><p>Scores are not calibrated probabilities. Read 0.50 as a cut-off for ranking, not "a 50% chance of buying". Calibrate before using scores to forecast purchases.</p></div>
+   <div><h3>Choosing the threshold</h3><p>0.50 is a starting point, not an optimum. Set it by budget, offer cost, how many sessions the team can treat, and the size of test needed.</p></div>
+   <div><h3>Data</h3><p>online_shoppers_intention.csv: 12,330 shopping sessions, 17 predictors, outcome Revenue (purchase yes/no, 15.5% yes). PageValues was excluded because of prediction-time leakage risk.</p></div>
+   <div><h3>Evaluation</h3><p>Stratified 80/20 split (seed 474): 9,864 development sessions and a 2,466-session locked holdout. Models were tuned and compared with stratified five-fold cross-validation, using Average Precision as the main metric.</p></div>
+   <div><h3>What the scores are</h3><p>Each session's score comes from the fold where it was held out, so no session is scored by a model that saw it. They are historical development sessions, not live customers.</p></div>
+   <div><h3>Locked holdout</h3><p>The holdout stays untouched so one final, unbiased check remains. Using it to pick a threshold or a model would make that check optimistic.</p></div>
+   <div><h3>Timing of the decision</h3><p>Several inputs (time on page, exit and bounce rates) describe the whole session. A live pilot must score sessions at a fixed moment, using only what is known then, and re-check performance.</p></div>
+   <div><h3>Proving the offer works</h3><p>Only a randomized experiment can show promotional effectiveness: compare purchase rates of offered and held-back sessions with the same scores.</p></div>
+  </div>
+ </div>
+</section>
+</main>
+<footer class="band" style="border-top:1px solid var(--line)"><div class="wrap">QM 47400 Predictive Analytics, Purdue University · December 2026. Figures come from the exported out-of-fold model scores (9,864 historical development sessions) and the final poster. This page collects no data.</div></footer>
+<div id="toast" role="status"></div>
+
+<script src="data.js"></script>
+<script>
+{
+const R = window.P2P_ROWS || [];
+const N = R.length, PAGE = 25;
+const fmt = n => n.toLocaleString('en-US');
+const pct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '0%';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+
+// Ranked order: score descending, ties by session ID ascending
+const ranked = R.slice().sort((a, b) => b[3] - a[3] || a[0] - b[0]);
+const totalBuyers = R.reduce((s, r) => s + r[2], 0);
+const maxScore = ranked.length ? ranked[0][3] : 0;
+
+// Pure selection function (exposed for testing)
+function select(t) { const q = ranked.filter(r => r[3] >= t); return {q, n: q.length, buyers: q.reduce((s, r) => s + r[2], 0)}; }
+window.P2P = {select, ranked, N, totalBuyers};
+
+// Average Precision, same definition as scikit-learn (step-wise, ties grouped)
+function ap(rows, k) {
+  const s = rows.slice().sort((a, b) => b[k] - a[k]); const P = s.reduce((x, r) => x + r[2], 0);
+  let tp = 0, fp = 0, prevR = 0, out = 0;
+  for (let i = 0; i < s.length; i++) {
+    s[i][2] ? tp++ : fp++;
+    if (i === s.length - 1 || s[i + 1][k] !== s[i][k]) { const rc = tp / P; out += (rc - prevR) * (tp / (tp + fp)); prevR = rc; }
+  }
+  return out;
+}
+
+let t = 0.5, page = 0, cur = select(0.5);
+
+function csvOf(rows) {
+  const head = 'rank,session_id,random_forest_score,logistic_score,visitor_type,month,cv_fold,historical_purchase';
+  return [head].concat(rows.map((r, i) => [i + 1, r[0], r[3], r[4], r[5], r[6], r[1], r[2]].join(','))).join('\n');
+}
+
+function drawHist() {
+  const s = $('hist'), W = s.clientWidth, H = s.clientHeight; if (!W || !H) return;
+  const bins = 20, B = Array.from({length: bins}, () => [0, 0]);
+  for (const r of R) { const b = Math.min(bins - 1, Math.floor(r[3] * bins)); B[b][r[2]]++; }
+  const mx = Math.max(...B.map(b => b[0] + b[1])), top = Math.ceil(mx / 500) * 500;
+  const L = W < 520 ? 34 : 46, Rm = 10, T = 26, Bm = 30, pw = W - L - Rm, ph = H - T - Bm, bw = pw / bins;
+  const y = v => T + ph - ph * v / top; let g = '';
+  for (let v = 0; v <= top; v += top / 4) g += `<line x1="${L}" x2="${W - Rm}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${fmt(v)}</text>`;
+  B.forEach((b, i) => {
+    const x = L + i * bw + 1, w = Math.max(1, bw - 2), on = (i + 1) / bins > t;
+    g += `<rect x="${x}" y="${y(b[0] + b[1])}" width="${w}" height="${y(b[1]) - y(b[0] + b[1])}" fill="var(--grey)" opacity="${on ? 1 : .45}"/>`;
+    g += `<rect x="${x}" y="${y(b[1])}" width="${w}" height="${T + ph - y(b[1])}" fill="var(--goldbar)" opacity="${on ? 1 : .45}"/>`;
+  });
+  const step = W < 520 ? 0.25 : 0.1;
+  for (let v = 0; v <= 1.0001; v += step) g += `<text x="${L + pw * v}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${v.toFixed(W < 520 ? 2 : 1)}</text>`;
+  const tx = L + pw * t, anchor = t > 0.7 ? 'end' : 'start', off = t > 0.7 ? -6 : 6;
+  g += `<line x1="${tx}" x2="${tx}" y1="${T - 6}" y2="${T + ph}" stroke="var(--ink)" stroke-width="2"/><text x="${tx + off}" y="${T + 6}" text-anchor="${anchor}" font-size="13" font-weight="700" fill="var(--ink)">${t.toFixed(2)}${t === 0.5 ? ' start' : ''}: ${fmt(cur.n)} qualify</text>`;
+  s.innerHTML = g;
+}
+
+function recText() {
+  const n = cur.n, half = Math.floor(n / 2), hit = cur.n ? (100 * cur.buyers / cur.n).toFixed(1) : '0';
+  if (n === 0) return {tag: 'No sessions qualify', h: 'No sessions reach ' + t.toFixed(2),
+    b: `<p>The highest score in the data is ${maxScore.toFixed(3)}. Lower the threshold to at least ${(Math.floor(maxScore * 100) / 100).toFixed(2)} to select any sessions.</p>`};
+  const base = `<ol>
+   <li><strong>Select the ${fmt(n)} sessions</strong> scoring ${t.toFixed(2)} or higher (${(100 * n / N).toFixed(2)}% of scored sessions). In this historical data ${hit}% of them purchased, against ${pct(totalBuyers, N)} overall.</li>
+   <li><strong>Randomly split them</strong> into an offer group and a no-offer control group (for example ${fmt(n - half)} and ${fmt(half)}). Randomize within the selected group, never by score.</li>
+   <li><strong>Compare purchase rates</strong> between the two groups. The difference is the offer's incremental effect; compare it with the cost of the offers.</li>
+   <li><strong>Scale up only if</strong> the offer group buys measurably more than the control. Consider repeating the test in a lower score band, where shoppers may be more persuadable.</li></ol>`;
+  const start = t === 0.5
+    ? `<p class="sp"><strong>This uses the 0.50 starting point, not an optimal threshold.</strong> Keep it if about ${fmt(n - half)} offers (one half of the group; the other half is the no-offer control) fit the pilot budget. Otherwise move the slider until the count matches what the team can afford.</p>`
+    : `<p class="sp"><strong>Threshold moved from the 0.50 starting point to ${t.toFixed(2)}.</strong> No cut-off is optimal from the model alone; check that about ${fmt(n - half)} offers fit the pilot budget.</p>`;
+  if (n < 100) return {tag: 'Very small group', h: `Only ${fmt(n)} sessions qualify at ${t.toFixed(2)}`,
+    b: `<p>This group is probably too small for a randomized test to detect a difference. Lower the threshold to widen the pilot.</p>` + base};
+  if (n > N / 2) return {tag: 'Broad selection', h: `${fmt(n)} sessions qualify: little prioritization`,
+    b: `<p>More than half of all sessions qualify, so the score is doing little to focus the budget. Raise the threshold unless the budget covers this volume.</p>` + base};
+  return {tag: t === 0.5 ? 'Recommendation at the starting point' : 'Recommendation', h: `Prioritize ${fmt(n)} sessions for testing`, b: start + base};
+}
+
+function drawTable() {
+  const q = cur.q, pages = Math.max(1, Math.ceil(q.length / PAGE)); page = Math.min(page, pages - 1);
+  if (!q.length) { $('tabwrap').innerHTML = `<div class="empty">No sessions score ${esc(t.toFixed(2))} or higher. Highest score: ${maxScore.toFixed(3)}.</div>`; $('pginfo').textContent = ''; $('prev').disabled = $('next').disabled = true; return; }
+  const rows = q.slice(page * PAGE, page * PAGE + PAGE).map((r, i) => `<tr data-id="${esc(r[0])}"><td class="n">${page * PAGE + i + 1}</td><td>#${esc(r[0])}</td><td class="n">${r[3].toFixed(3)}<span class="bar hide-s" style="width:${(r[3] * 60).toFixed(1)}px"></span></td><td class="n hide-s">${r[4].toFixed(3)}</td><td>${esc(r[5])}</td><td>${esc(r[6])}</td><td class="n hide-s">${esc(r[1])}</td><td>${r[2] ? 'Yes' : 'No'}</td></tr>`).join('');
+  $('tabwrap').innerHTML = `<div class="scroll"><table id="rank"><thead><tr><th class="n">Rank</th><th>Session</th><th class="n">RF score</th><th class="n hide-s">Logistic score</th><th>Visitor</th><th>Month</th><th class="n hide-s">CV fold</th><th>Purchased (historical)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  $('pginfo').textContent = `Showing ${fmt(page * PAGE + 1)}–${fmt(Math.min(q.length, page * PAGE + PAGE))} of ${fmt(q.length)} qualifying sessions`;
+  $('prev').disabled = page === 0; $('next').disabled = page >= pages - 1;
+}
+
+function update(v, from) {
+  t = Math.min(1, Math.max(0, Math.round(Number(v) * 100) / 100)); if (isNaN(t)) t = 0.5;
+  cur = select(t); page = 0;
+  $('tout').textContent = t.toFixed(2); if (from !== 'r') $('thr').value = t; if (from !== 'n') $('tnum').value = t.toFixed(2);
+  $('thr').setAttribute('aria-valuetext', t.toFixed(2) + ', ' + cur.n + ' sessions qualify');
+  document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.p) === t));
+  $('k-q').textContent = fmt(cur.n); $('k-p').textContent = (N ? (100 * cur.n / N).toFixed(2) : '0.00') + '%';
+  $('k-b').textContent = fmt(cur.buyers); $('k-bs').textContent = cur.n ? `historical buyers in this group (${(100 * cur.buyers / cur.n).toFixed(1)}%)` : 'historical buyers in this group';
+  $('k-r').textContent = pct(cur.buyers, totalBuyers);
+  const r = recText(); $('rec-tag').textContent = r.tag; $('h-rec').textContent = r.h; $('rec-body').innerHTML = r.b;
+  $('dl').disabled = $('cp').disabled = cur.n === 0;
+  $('startpill').hidden = t !== 0.5;
+  explain();
+  drawTable(); drawHist();
+}
+
+// Plain-language check next to the slider: what a score near the cut-off meant in the historical data
+function explain() {
+  const lo = Math.round((t - 0.05) * 100) / 100, hi = Math.round((t + 0.05) * 100) / 100;
+  const band = R.filter(r => r[3] >= lo && r[3] < hi), k = band.reduce((s, r) => s + r[2], 0);
+  const pc = Math.round(t * 100), an = /^(8|11$|18$)/.test(String(pc)) ? 'an' : 'a';
+  $('ex-h').textContent = t >= 0.05 && t <= 0.95 ? `${t.toFixed(2)} is not ${an} ${pc}% chance of buying.` : 'A score is not a chance of buying.';
+  $('ex-line').textContent = t >= 0.05 && t <= 0.95
+    ? `Ranking cut-off: not ${an} ${pc}% chance of buying` + (t === 0.5 ? ', and not an optimal setting.' : '.')
+    : 'Ranking cut-off, not a chance of buying.';
+  $('ex-ev').innerHTML = band.length >= 30
+    ? `Sessions scoring ${Math.max(0, lo).toFixed(2)} to ${Math.min(1, hi).toFixed(2)} actually purchased <b>${(100 * k / band.length).toFixed(1)}%</b> of the time (${fmt(k)} of ${fmt(band.length)}).`
+    : `Too few sessions score near ${esc(t.toFixed(2))} to show how often they purchased.`;
+}
+
+function toast(m) { const e = $('toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2600); }
+
+$('thr').addEventListener('input', e => update(e.target.value, 'r'));
+$('tnum').addEventListener('change', e => update(e.target.value, 'n'));
+document.querySelectorAll('[data-p]').forEach(b => b.addEventListener('click', () => update(b.dataset.p)));
+$('prev').addEventListener('click', () => { page--; drawTable(); });
+$('next').addEventListener('click', () => { page++; drawTable(); });
+let DL = null; // claude.ai artifact viewer download capability (absent on ordinary web hosting)
+try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { DL = d; }).catch(() => {}); } catch (e) {}
+$('dl').addEventListener('click', () => {
+  const fname = `qualifying_sessions_threshold_${t.toFixed(2)}.csv`;
+  if (DL) { DL.save({filename: fname, data: new Blob([csvOf(cur.q)], {type: 'text/csv'})}).then(() => toast(`Saved ${fmt(cur.n)} sessions`)).catch(() => toast('Download declined or blocked. Use Copy CSV.')); return; }
+  try { const blob = new Blob([csvOf(cur.q)], {type: 'text/csv'}), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+    toast(`Downloading ${fmt(cur.n)} sessions. If nothing downloads here, use Copy CSV.`);
+  } catch (e) { toast('Download blocked here. Use Copy CSV.'); }
+});
+$('cp').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(csvOf(cur.q)); toast(`Copied ${fmt(cur.n)} rows as CSV`); } catch (e) { toast('Copy was blocked by the browser.'); }
+});
+$('find').addEventListener('input', e => {
+  const id = parseInt(e.target.value, 10), out = $('findres'); if (!e.target.value) { out.textContent = ''; return; }
+  const i = ranked.findIndex(r => r[0] === id); if (i < 0) { out.textContent = 'Not found'; return; }
+  const r = ranked[i]; out.textContent = `#${id}: rank ${fmt(i + 1)} of ${fmt(N)}, score ${r[3].toFixed(3)}, ${r[3] >= t ? 'qualifies' : 'below threshold'}`;
+});
+
+// Static figures computed from the data
+$('m-n').textContent = fmt(N) + ' sessions scored'; $('k-n').textContent = fmt(N); $('k-tb').textContent = fmt(totalBuyers);
+$('maxs').textContent = maxScore.toFixed(3);
+$('avgs').textContent = (R.reduce((s, r) => s + r[3], 0) / N).toFixed(3); $('base').textContent = pct(totalBuyers, N);
+$('ap-base').textContent = (totalBuyers / N).toFixed(3); $('f-base').style.width = (200 * totalBuyers / N).toFixed(1) + '%';
+const F = [1, 2, 3, 4, 5].map(f => { const s = R.filter(r => r[1] === f); return {f, n: s.length, lr: ap(s, 4), rf: ap(s, 3)}; });
+$('folds').tBodies[0].innerHTML = F.map(x => `<tr><td>${x.f}</td><td class="n">${fmt(x.n)}</td><td class="n">${x.lr.toFixed(3)}</td><td class="n">${x.rf.toFixed(3)}</td><td class="n">+${(x.rf - x.lr).toFixed(3)}</td></tr>`).join('');
+const mLR = F.reduce((s, x) => s + x.lr, 0) / 5, mRF = F.reduce((s, x) => s + x.rf, 0) / 5, wins = F.filter(x => x.rf > x.lr).length;
+window.P2P.folds = F; window.P2P.means = {mLR, mRF, wins};
+const match = mLR.toFixed(3) === '0.345' && mRF.toFixed(3) === '0.384';
+$('foldchk').innerHTML = `Mean: Logistic ${mLR.toFixed(3)}, Random Forest ${mRF.toFixed(3)}; Random Forest wins ${wins} of 5 folds. ` + (match ? '<span class="ok">Matches the final poster (0.345 and 0.384).</span>' : '<span class="bad">Does not match the poster figures. Check the data file.</span>');
+
+const ro = new ResizeObserver(drawHist); ro.observe($('hist-wrap'));
+update(0.5);
+}
+</script>
+</body>
+</html>
